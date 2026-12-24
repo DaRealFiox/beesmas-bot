@@ -1,10 +1,11 @@
-"""Check Bee Swarm Simulator once and alert Discord if the game page changed."""
+"""Check Bee Swarm Simulator once and send an email if the game page changed."""
 
 import json
 import os
+import smtplib
 import sys
 import urllib.request
-from datetime import datetime
+from email.message import EmailMessage
 from pathlib import Path
 
 UNIVERSE_ID = 601130232
@@ -39,44 +40,30 @@ def shorten(text, limit):
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def discord_time(iso_text):
-    """Turn Roblox's timestamp into one Discord shows in your local time."""
-    try:
-        moment = datetime.fromisoformat(iso_text.replace("Z", "+00:00")[:19] + "+00:00")
-    except ValueError:
-        return iso_text or "unknown"
-    return f"<t:{int(moment.timestamp())}:F>"
+def send_email(game, headline, changed):
+    sender = os.environ.get("GMAIL_ADDRESS", "").strip()
+    password = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+    if not sender or not password:
+        raise RuntimeError("GMAIL_ADDRESS or GMAIL_APP_PASSWORD secret is missing")
 
-
-def send_discord(game, headline, changed, ping):
-    webhook = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
-    if not webhook:
-        raise RuntimeError("DISCORD_WEBHOOK_URL secret is missing")
-
-    payload = {
-        "content": f"@everyone {headline}" if ping else headline,
-        "allowed_mentions": {"parse": ["everyone"] if ping else []},
-        "embeds": [
-            {
-                "title": shorten(game["name"] or "Bee Swarm Simulator", 256),
-                "url": GAME_URL,
-                "color": 0xF5B301,
-                "description": shorten(game["description"], 1000),
-                "fields": [
-                    {"name": "What changed", "value": ", ".join(changed)},
-                    {"name": "Last updated", "value": discord_time(game["updated"])},
-                ],
-            }
-        ],
-    }
-    request = urllib.request.Request(
-        webhook,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
+    message = EmailMessage()
+    message["Subject"] = headline
+    message["From"] = sender
+    # ALERT_TO is optional. Without it, the alert goes to your own Gmail.
+    message["To"] = os.environ.get("ALERT_TO", "").strip() or sender
+    message.set_content(
+        f"{headline}\n\n"
+        f"Game name: {game['name']}\n"
+        f"What changed: {', '.join(changed)}\n"
+        f"Last updated (UTC): {game['updated']}\n"
+        f"Play: {GAME_URL}\n\n"
+        f"{game['description']}\n"
     )
-    # urlopen raises an error if Discord rejects the message.
-    with urllib.request.urlopen(request, timeout=30):
-        pass
+
+    # send_message raises an error if Gmail rejects the email.
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+        server.login(sender, password)
+        server.send_message(message)
 
 
 def main():
@@ -84,8 +71,8 @@ def main():
     beesmas = "beesmas" in f"{game['name']} {game['description']}".lower()
 
     if os.environ.get("TEST_ALERT") == "true":
-        send_discord(game, "🧪 Test alert: your bot works!", ["nothing (test)"], False)
-        print("Test alert sent.")
+        send_email(game, "🧪 Test alert: your bot works!", ["nothing (test)"])
+        print("Test email sent.")
         return
 
     old = load_state()
@@ -102,12 +89,12 @@ def main():
         return
 
     headline = (
-        "🎄 Beesmas is mentioned on the Bee Swarm Simulator page!"
+        "🎄 BEESMAS ALERT: Beesmas is mentioned on the Bee Swarm Simulator page!"
         if beesmas
         else "🐝 Bee Swarm Simulator was updated."
     )
-    send_discord(game, headline, changed, beesmas)
-    # Saved only after Discord accepts, so a failed alert is retried next run.
+    send_email(game, headline, changed)
+    # Saved only after Gmail accepts, so a failed alert is retried next run.
     save_state(game)
     print(f"Alert sent. Changed: {', '.join(changed)}")
 
@@ -116,6 +103,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        # Print the error type and message only, never the webhook URL.
+        # Print the error type and message only, never your password.
         print(f"Error: {type(error).__name__}: {error}")
         sys.exit(1)
