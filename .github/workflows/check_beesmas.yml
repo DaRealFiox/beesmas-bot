@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       test_alert:
-        description: "Send a test message to Discord"
+        description: "Send a test email"
         type: boolean
         default: false
 
@@ -33,7 +33,9 @@ jobs:
 
       - name: Check the game
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_TO: ${{ secrets.ALERT_TO }}
           TEST_ALERT: ${{ inputs.test_alert }}
         run: python check_beesmas.py
 
