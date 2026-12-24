@@ -1,0 +1,51 @@
+name: Check Beesmas
+
+on:
+  schedule:
+    # Every 5 minutes, offset from the top of the hour when GitHub is busiest.
+    - cron: "3-59/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: "Send a test message to Discord"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: check-beesmas
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Check the game
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TEST_ALERT: ${{ inputs.test_alert }}
+        run: python check_beesmas.py
+
+      - name: Save state.json if it changed
+        run: |
+          git add state.json
+          if git diff --staged --quiet; then
+            echo "Nothing to save."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update state.json"
+          git pull --rebase
+          git push
